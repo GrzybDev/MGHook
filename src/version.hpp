@@ -4,5 +4,5 @@
 
 namespace mghook
 {
-	inline constexpr std::string_view kVersion = "1.0.1";
+	inline constexpr std::string_view kVersion = "2.0.0";
 }
