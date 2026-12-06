@@ -64,6 +64,19 @@ namespace mghook::test
 		EXPECT_EQ(catalog.at("charmap"), (Messages{{"\xC4\x84", "A"}}));
 	}
 
+	TEST(Catalog, WritesATemplateWithEachOriginalOnceAndEscaped)
+	{
+		const std::vector<Original> originals = {
+			{"menus", "OK"}, {"messages", "Save \"here\"?\nC:\\Saves"}, {"menus", "OK"}, {"messages", "OK"},
+		};
+
+		EXPECT_EQ(formatTemplate(originals),
+		          "msgid \"\"\nmsgstr \"\"\n\"Content-Type: text/plain; charset=UTF-8\\n\"\n"
+		          "\nmsgctxt \"menus\"\nmsgid \"OK\"\nmsgstr \"\"\n"
+		          "\nmsgctxt \"messages\"\nmsgid \"Save \\\"here\\\"?\\nC:\\\\Saves\"\nmsgstr \"\"\n"
+		          "\nmsgctxt \"messages\"\nmsgid \"OK\"\nmsgstr \"\"\n");
+	}
+
 	TEST(Catalog, RejectsWhatIsNoWholeLittleEndianCatalog)
 	{
 		const std::string file = catalogFile({{"OK", "TAK"}});

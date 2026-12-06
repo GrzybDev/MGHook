@@ -51,20 +51,41 @@ namespace mghook
 			return map;
 		}
 
+		std::vector<MappedRegion> mapRegions(const ModuleImage& image, const Game& game, const Catalog& catalog)
+		{
+			const CharMap common = loadCharMap(catalog, kCharMapContext);
+			std::vector<MappedRegion> regions;
+			for (const StringRegion& region : game.regions)
+			{
+				const CharMap own = loadCharMap(catalog, std::format("{}/{}", kCharMapContext, region.name));
+				regions.push_back({.name = region.name, .bytes = image.at(region.rva, region.size),
+				                   .encoding = region.encoding, .charMap = own.over(common)});
+			}
+
+			return regions;
+		}
+
 		void translateStrings(const ModuleImage& image, const Game& game, const std::filesystem::path& folder)
 		{
+			if (image.timestamp() != game.build)
+			{
+				log::error("This build of the game ({:#x}) is not the one the string regions are known for ({:#x}), so the "
+				           "strings stay as they are", image.timestamp(), game.build);
+				return;
+			}
+
 			const std::filesystem::path file = folder / L"MGHook.mo";
 			const std::optional<std::string> content = readFile(file);
 			if (!content)
 			{
 				log::info("No {}, so the strings stay as they are", log::pathText(file));
-				return;
-			}
-
-			if (image.timestamp() != game.build)
-			{
-				log::error("This build of the game ({:#x}) is not the one the string regions are known for ({:#x}), so the "
-				           "strings stay as they are", image.timestamp(), game.build);
+				// A template that is already there may hold translations in progress.
+				const std::filesystem::path templateFile = folder / L"MGHook.po";
+				if (!std::filesystem::exists(templateFile))
+				{
+					writeFile(templateFile, formatTemplate(listOriginals(mapRegions(image, game, {}))));
+					log::info("Exported the strings to translate to {}", log::pathText(templateFile));
+				}
 				return;
 			}
 
@@ -76,16 +97,7 @@ namespace mghook
 					log::warning("The context \"{}\" names no string region, so its messages are left out", context);
 			}
 
-			const CharMap common = loadCharMap(catalog, kCharMapContext);
-			std::vector<MappedRegion> regions;
-			for (const StringRegion& region : game.regions)
-			{
-				const CharMap own = loadCharMap(catalog, std::format("{}/{}", kCharMapContext, region.name));
-				regions.push_back({.name = region.name, .bytes = image.at(region.rva, region.size),
-				                   .encoding = region.encoding, .charMap = own.over(common)});
-			}
-
-			const TextPlan plan = planTranslation(regions, catalog);
+			const TextPlan plan = planTranslation(mapRegions(image, game, catalog), catalog);
 			for (const UnmatchedMessage& message : plan.unmatched)
 			{
 				log::warning("No string {} reads \"{}\"", message.context.empty() ? "of the regions" :

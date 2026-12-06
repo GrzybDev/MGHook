@@ -106,6 +106,20 @@ namespace mghook
 		}
 	}
 
+	std::vector<Original> listOriginals(const std::span<const MappedRegion> regions)
+	{
+		std::vector<Original> originals;
+		for (const MappedRegion& region : regions)
+		{
+			forEachString(region, [&](std::span<std::byte>, std::string text)
+			{
+				originals.push_back({.context = region.name, .text = std::move(text)});
+			});
+		}
+
+		return originals;
+	}
+
 	TextPlan planTranslation(const std::span<const MappedRegion> regions, const Catalog& catalog)
 	{
 		TextPlan plan;

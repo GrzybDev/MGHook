@@ -68,6 +68,10 @@ namespace mghook
 		std::vector<std::string> stranded;
 	};
 
+	/// Lists every string of the regions in the order they hold them, each under its region's name.
+	/// @param regions The regions to read.
+	[[nodiscard]] std::vector<Original> listOriginals(std::span<const MappedRegion> regions);
+
 	/// Matches every string of the regions against the catalog: a message of the region's context first, then one
 	/// without a context. Messages of other contexts are left out.
 	/// @param regions The regions to search.

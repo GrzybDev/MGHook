@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <map>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -18,4 +19,15 @@ namespace mghook
 	/// @param content The file's bytes.
 	/// @throws std::runtime_error when the bytes are no little-endian catalog or a message lies outside them.
 	[[nodiscard]] Catalog parseCatalog(std::string_view content);
+
+	/// A string to translate and the context it is translated in.
+	struct Original
+	{
+		std::string_view context;
+		std::string text;
+	};
+
+	/// Writes a gettext catalog source (.po) to translate from: each original once under its context, untranslated.
+	/// @param originals The strings in UTF-8, in the order the file lists them.
+	[[nodiscard]] std::string formatTemplate(std::span<const Original> originals);
 }

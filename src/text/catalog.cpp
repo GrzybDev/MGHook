@@ -8,6 +8,22 @@ namespace mghook
 		constexpr std::uint32_t kMagic = 0x950412DE;
 		// gettext joins a message's context and original with this byte.
 		constexpr char kContextEnd = '\x04';
+
+		std::string poString(const std::string_view text)
+		{
+			std::string quoted = "\"";
+			for (const char character : text)
+			{
+				if (character == '\n')
+					quoted += "\\n";
+				else if (character == '\\' || character == '"')
+					quoted += {'\\', character};
+				else
+					quoted += character;
+			}
+
+			return quoted + '"';
+		}
 	}
 
 	Catalog parseCatalog(const std::string_view content)
@@ -57,5 +73,22 @@ namespace mghook
 		}
 
 		return catalog;
+	}
+
+	std::string formatTemplate(const std::span<const Original> originals)
+	{
+		std::string content = "msgid \"\"\nmsgstr \"\"\n\"Content-Type: text/plain; charset=UTF-8\\n\"\n";
+		// A catalog holds a message once, while a region may hold the same string more than once.
+		std::set<std::pair<std::string_view, std::string_view>> listed;
+		for (const Original& original : originals)
+		{
+			if (listed.emplace(original.context, original.text).second)
+			{
+				std::format_to(std::back_inserter(content), "\nmsgctxt {}\nmsgid {}\nmsgstr \"\"\n", poString(original.context),
+				               poString(original.text));
+			}
+		}
+
+		return content;
 	}
 }
