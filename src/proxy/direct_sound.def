@@ -1,0 +1,4 @@
+LIBRARY "dsound"
+EXPORTS
+	; MetalGear.exe imports it by ordinal, so it keeps the system library's.
+	DirectSoundCreate8 @11

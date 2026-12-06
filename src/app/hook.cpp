@@ -4,9 +4,9 @@
 #include "app/log.hpp"
 #include "app/settings.hpp"
 #include "font/font_replacement.hpp"
+#include "game/games.hpp"
 #include "game/image.hpp"
 #include "text/catalog.hpp"
-#include "text/regions.hpp"
 #include "text/translation.hpp"
 #include "util/files.hpp"
 #include "version.hpp"
@@ -15,15 +15,25 @@ namespace mghook
 {
 	namespace
 	{
-		std::filesystem::path libraryFolder(const HMODULE library)
+		std::filesystem::path modulePath(const HMODULE module)
 		{
 			std::wstring path(MAX_PATH, L'\0');
 			DWORD length;
-			while ((length = GetModuleFileNameW(library, path.data(), static_cast<DWORD>(path.size()))) == path.size())
+			while ((length = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size()))) == path.size())
 				path.resize(path.size() * 2);
 
 			path.resize(length);
-			return std::filesystem::path(path).parent_path();
+			return path;
+		}
+
+		const Game* findGame(const std::wstring_view executable)
+		{
+			const auto game = std::ranges::find_if(kGames, [executable](const Game& known)
+			{
+				return CompareStringOrdinal(executable.data(), static_cast<int>(executable.size()), known.executable.data(),
+				                            static_cast<int>(known.executable.size()), TRUE) == CSTR_EQUAL;
+			});
+			return game != kGames.end() ? &*game : nullptr;
 		}
 
 		CharMap loadCharMap(const Catalog& catalog, const std::string_view context)
@@ -41,7 +51,7 @@ namespace mghook
 			return map;
 		}
 
-		void translateStrings(const ModuleImage& image, const std::filesystem::path& folder)
+		void translateStrings(const ModuleImage& image, const Game& game, const std::filesystem::path& folder)
 		{
 			const std::filesystem::path file = folder / L"MGHook.mo";
 			const std::optional<std::string> content = readFile(file);
@@ -51,10 +61,10 @@ namespace mghook
 				return;
 			}
 
-			if (image.timestamp() != kSupportedBuild)
+			if (image.timestamp() != game.build)
 			{
-				log::error("This METAL GEAR.exe (built {:#x}) is not the one the string regions are known for ({:#x}), "
-				           "so the strings stay as they are", image.timestamp(), kSupportedBuild);
+				log::error("This build of the game ({:#x}) is not the one the string regions are known for ({:#x}), so the "
+				           "strings stay as they are", image.timestamp(), game.build);
 				return;
 			}
 
@@ -62,16 +72,17 @@ namespace mghook
 			for (const std::string& context : catalog | std::views::keys)
 			{
 				if (!context.empty() && !isCharMapContext(context) &&
-				    std::ranges::find(kStringRegions, context, &StringRegion::name) == kStringRegions.end())
+				    std::ranges::find(game.regions, context, &StringRegion::name) == game.regions.end())
 					log::warning("The context \"{}\" names no string region, so its messages are left out", context);
 			}
 
 			const CharMap common = loadCharMap(catalog, kCharMapContext);
 			std::vector<MappedRegion> regions;
-			for (const StringRegion& region : kStringRegions)
+			for (const StringRegion& region : game.regions)
 			{
 				const CharMap own = loadCharMap(catalog, std::format("{}/{}", kCharMapContext, region.name));
-				regions.push_back({.name = region.name, .bytes = image.at(region.rva, region.size), .charMap = own.over(common)});
+				regions.push_back({.name = region.name, .bytes = image.at(region.rva, region.size),
+				                   .encoding = region.encoding, .charMap = own.over(common)});
 			}
 
 			const TextPlan plan = planTranslation(regions, catalog);
@@ -110,23 +121,28 @@ namespace mghook
 
 	void installHook(const HMODULE library) noexcept
 	{
-		// The Unity launcher loads this library too; only the game, which runs on Engine.dll, gets patched.
-		if (!GetModuleHandleW(L"Engine.dll"))
-			return;
-
 		runPart("The hook", [library]
 		{
-			const std::filesystem::path folder = libraryFolder(library);
+			// Other programs load this library too, such as the Unity launcher of the Steam release; only the games,
+			// known by the name of their executable, get patched.
+			const Game* game = findGame(modulePath(nullptr).filename().wstring());
+			if (!game)
+				return;
+
+			const std::filesystem::path folder = modulePath(library).parent_path();
 			const Settings settings = Settings::load(folder / L"MGHook.ini");
 			log::open({.console = settings.logToConsole, .file = settings.logToFile ? folder / L"MGHook.log" : std::filesystem::path()});
 			log::info("MGHook {} by Marek Grzyb (@GrzybDev), https://github.com/GrzybDev/MGHook", kVersion);
 
 			const ModuleImage image(GetModuleHandleW(nullptr));
-			runPart("Replacing the font", [&]
+			if (game->hasBuiltInFont)
 			{
-				replaceFont(image, folder / L"EngineSupport" / L"Fonts" / L"MGS_Font_nht.raw", settings.exportFont);
-			});
-			runPart("Translating the strings", [&] { translateStrings(image, folder); });
+				runPart("Replacing the font", [&]
+				{
+					replaceFont(image, folder / L"EngineSupport" / L"Fonts" / L"MGS_Font_nht.raw", settings.exportFont);
+				});
+			}
+			runPart("Translating the strings", [&] { translateStrings(image, *game, folder); });
 		});
 	}
 }

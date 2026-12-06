@@ -5,6 +5,8 @@ namespace mghook
 {
 	namespace
 	{
+		constexpr int kPointerRelocation = sizeof(void*) == 8 ? IMAGE_REL_BASED_DIR64 : IMAGE_REL_BASED_HIGHLOW;
+
 		bool equalsIgnoringCase(const std::string_view left, const std::string_view right)
 		{
 			return std::ranges::equal(left, right, [](const char a, const char b)
@@ -20,9 +22,9 @@ namespace mghook
 		if (!dos || dos->e_magic != IMAGE_DOS_SIGNATURE)
 			throw std::runtime_error("The module has no DOS header");
 
-		headers_ = pointer<const IMAGE_NT_HEADERS64>(static_cast<std::uint32_t>(dos->e_lfanew));
-		if (headers_->Signature != IMAGE_NT_SIGNATURE || headers_->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
-			throw std::runtime_error("The module is no 64-bit PE image");
+		headers_ = pointer<const IMAGE_NT_HEADERS>(static_cast<std::uint32_t>(dos->e_lfanew));
+		if (headers_->Signature != IMAGE_NT_SIGNATURE || headers_->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR_MAGIC)
+			throw std::runtime_error("The module is no PE image of this process's bitness");
 	}
 
 	std::uint32_t ModuleImage::timestamp() const
@@ -69,7 +71,7 @@ namespace mghook
 			                        entryBytes.size() / sizeof(std::uint16_t));
 			for (const std::uint16_t entry : entries)
 			{
-				if (entry >> 12 == IMAGE_REL_BASED_DIR64)
+				if (entry >> 12 == kPointerRelocation)
 					slots.push_back(pointer<std::uintptr_t>(block->VirtualAddress + (entry & 0xFFF)));
 			}
 
@@ -91,11 +93,11 @@ namespace mghook
 			if (!import->OriginalFirstThunk || !equalsIgnoringCase(pointer<const char>(import->Name), library))
 				continue;
 
-			const auto* names = pointer<const IMAGE_THUNK_DATA64>(import->OriginalFirstThunk);
-			auto* slots = pointer<IMAGE_THUNK_DATA64>(import->FirstThunk);
+			const auto* names = pointer<const IMAGE_THUNK_DATA>(import->OriginalFirstThunk);
+			auto* slots = pointer<IMAGE_THUNK_DATA>(import->FirstThunk);
 			for (; names->u1.AddressOfData; ++names, ++slots)
 			{
-				if (IMAGE_SNAP_BY_ORDINAL64(names->u1.Ordinal))
+				if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal))
 					continue;
 
 				const auto* byName = pointer<const IMAGE_IMPORT_BY_NAME>(static_cast<std::uint32_t>(names->u1.AddressOfData));

@@ -36,6 +36,9 @@
     <ClInclude Include="src\font\gzip.hpp">
       <Filter>src\font</Filter>
     </ClInclude>
+    <ClInclude Include="src\game\games.hpp">
+      <Filter>src\game</Filter>
+    </ClInclude>
     <ClInclude Include="src\game\image.hpp">
       <Filter>src\game</Filter>
     </ClInclude>
@@ -43,9 +46,6 @@
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="src\text\char_map.hpp">
-      <Filter>src\text</Filter>
-    </ClInclude>
-    <ClInclude Include="src\text\regions.hpp">
       <Filter>src\text</Filter>
     </ClInclude>
     <ClInclude Include="src\text\catalog.hpp">

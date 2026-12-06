@@ -7,21 +7,94 @@ namespace mghook
 {
 	namespace
 	{
-		// The room passed on is the string with its terminator and padding; a string the region cuts off is left out.
-		template <typename Visit>
-		void forEachString(const std::span<std::byte> bytes, Visit visit)
+		std::wstring toWide(const std::string_view text, const UINT codePage)
 		{
-			const auto isZero = [](const std::byte value) { return value == std::byte{0}; };
-			auto start = std::find_if_not(bytes.begin(), bytes.end(), isZero);
-			while (start != bytes.end())
+			if (text.empty())
+				return {};
+
+			const int size = static_cast<int>(text.size());
+			std::wstring wide(MultiByteToWideChar(codePage, 0, text.data(), size, nullptr, 0), L'\0');
+			MultiByteToWideChar(codePage, 0, text.data(), size, wide.data(), static_cast<int>(wide.size()));
+			return wide;
+		}
+
+		// Characters the code page lacks become its closest ones, such as letters without their accents.
+		std::string toNarrow(const std::wstring_view text, const UINT codePage)
+		{
+			if (text.empty())
+				return {};
+
+			const int size = static_cast<int>(text.size());
+			std::string narrow(WideCharToMultiByte(codePage, 0, text.data(), size, nullptr, 0, nullptr, nullptr), '\0');
+			WideCharToMultiByte(codePage, 0, text.data(), size, narrow.data(), static_cast<int>(narrow.size()), nullptr,
+			                    nullptr);
+			return narrow;
+		}
+
+		std::size_t unitSize(const Encoding encoding)
+		{
+			return encoding == Encoding::Utf16 ? sizeof(wchar_t) : 1;
+		}
+
+		std::string decode(const std::span<const std::byte> bytes, const Encoding encoding)
+		{
+			const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+			switch (encoding)
 			{
-				const auto terminator = std::find_if(start, bytes.end(), isZero);
-				if (terminator == bytes.end())
+			case Encoding::Ansi:
+				return toNarrow(toWide(text, CP_ACP), CP_UTF8);
+			case Encoding::Utf16:
+				return toNarrow({reinterpret_cast<const wchar_t*>(bytes.data()), bytes.size() / sizeof(wchar_t)}, CP_UTF8);
+			default:
+				return std::string(text);
+			}
+		}
+
+		std::string encode(const std::string_view text, const Encoding encoding)
+		{
+			switch (encoding)
+			{
+			case Encoding::Ansi:
+				return toNarrow(toWide(text, CP_UTF8), CP_ACP);
+			case Encoding::Utf16:
+			{
+				const std::wstring wide = toWide(text, CP_UTF8);
+				return {reinterpret_cast<const char*>(wide.data()), wide.size() * sizeof(wchar_t)};
+			}
+			default:
+				return std::string(text);
+			}
+		}
+
+		// Passes on each string's room and its text in UTF-8; a string the region cuts off is left out. Resources follow
+		// a UTF-16 string with fields that may be zero, so there a string has no padding to grow into.
+		template <typename Visit>
+		void forEachString(const MappedRegion& region, Visit visit)
+		{
+			const std::size_t unit = unitSize(region.encoding);
+			const std::span<std::byte> bytes = region.bytes.first(region.bytes.size() / unit * unit);
+			const auto isZero = [&](const std::size_t offset)
+			{
+				return std::ranges::all_of(bytes.subspan(offset, unit), [](const std::byte value) { return value == std::byte{0}; });
+			};
+			const auto skipZeros = [&](std::size_t offset)
+			{
+				while (offset < bytes.size() && isZero(offset))
+					offset += unit;
+				return offset;
+			};
+
+			for (std::size_t start = skipZeros(0); start < bytes.size();)
+			{
+				std::size_t end = start;
+				while (end < bytes.size() && !isZero(end))
+					end += unit;
+				if (end == bytes.size())
 					return;
 
-				const auto next = std::find_if_not(terminator, bytes.end(), isZero);
-				visit(std::span(start, next), std::string(reinterpret_cast<const char*>(&*start),
-				                                          static_cast<std::size_t>(terminator - start)));
+				const std::size_t next = skipZeros(end);
+				const std::size_t roomEnd = region.encoding == Encoding::Utf16 ? end + unit : next;
+				visit(bytes.subspan(start, roomEnd - start), decode(bytes.subspan(start, end - start), region.encoding));
 				start = next;
 			}
 		}
@@ -41,7 +114,7 @@ namespace mghook
 		for (const MappedRegion& region : regions)
 		{
 			const Messages* own = messagesOf(catalog, region.name);
-			forEachString(region.bytes, [&](const std::span<std::byte> room, std::string original)
+			forEachString(region, [&](const std::span<std::byte> room, std::string original)
 			{
 				const auto find = [&original](const Messages* messages) -> const std::string*
 				{
@@ -62,7 +135,8 @@ namespace mghook
 				matched.insert({ownTranslation, commonTranslation});
 				plan.patches.push_back({.region = region.name, .room = room, .original = std::move(original),
 				                        .translation = *translation,
-				                        .encoded = region.charMap.apply(*translation)});
+				                        .encoded = encode(region.charMap.apply(*translation), region.encoding),
+				                        .terminatorSize = unitSize(region.encoding)});
 			});
 		}
 
@@ -96,7 +170,7 @@ namespace mghook
 			}
 
 			moving.push_back(&patch);
-			movedSize += patch.encoded.size() + 1;
+			movedSize += patch.encoded.size() + patch.terminatorSize;
 		}
 
 		if (moving.empty())
@@ -127,7 +201,7 @@ namespace mghook
 			for (std::uintptr_t* reference : references)
 				writeValue(reference, reinterpret_cast<std::uintptr_t>(storage));
 
-			storage += patch->encoded.size() + 1;
+			storage += patch->encoded.size() + patch->terminatorSize;
 			result.redirectedPointers += references.size();
 			++result.moved;
 		}

@@ -2,6 +2,7 @@
 #include <string>
 
 #include <gtest/gtest.h>
+#include <windows.h>
 
 #include "text/translation.hpp"
 
@@ -17,6 +18,12 @@ namespace mghook::test
 			return reinterpret_cast<const char*>(bytes.data() + offset);
 		}
 
+		TextResult translateAlone(std::span<std::byte> bytes, const Encoding encoding, const Messages& messages)
+		{
+			const MappedRegion region{.name = "dialog", .bytes = bytes, .encoding = encoding, .charMap = {}};
+			const TextPlan plan = planTranslation(std::span(&region, 1), Catalog{{"", messages}});
+			return applyTranslation(plan.patches, {});
+		}
 	}
 
 	// A region in plain memory with a pointer table, the way the game reaches its strings.
@@ -109,5 +116,31 @@ namespace mghook::test
 		ASSERT_EQ(result.stranded.size(), 1u);
 		EXPECT_EQ(result.stranded[0], "ORPHAN");
 		EXPECT_EQ(at(memory_, 24), "ORPHAN");
+	}
+
+	TEST(AnsiTranslation, WritesTheSystemCodePageWhereUtf8WouldNotFit)
+	{
+		// The translation takes 12 bytes in UTF-8 and so fits the 12-byte room only as one byte a character.
+		char text[] = "Load Game\0\0";
+		const TextResult result = translateAlone(std::as_writable_bytes(std::span(text)), Encoding::Ansi,
+		                                         {{"Load Game", "Wczytaj grę"}});
+
+		wchar_t written[16]{};
+		MultiByteToWideChar(CP_ACP, 0, text, -1, written, 16);
+		EXPECT_EQ(result.inPlace, 1u);
+		// Without ę in the code page, Windows writes its closest letter.
+		EXPECT_TRUE(std::wstring_view(written) == L"Wczytaj grę" || std::wstring_view(written) == L"Wczytaj gre");
+	}
+
+	TEST(Utf16Translation, KeepsTheFieldsAfterAString)
+	{
+		// As in a dialog template: a string, then a zero field and another, which no translation may take.
+		wchar_t text[] = L"Yes\0Cancel\0\0\x0007";
+		const TextResult result = translateAlone(std::as_writable_bytes(std::span(text)), Encoding::Utf16,
+		                                         {{"Yes", "Tak"}, {"Cancel", "Zamknij"}});
+
+		EXPECT_EQ(result.inPlace, 1u);
+		EXPECT_EQ(result.stranded, std::vector<std::string>{"Cancel"});
+		EXPECT_EQ(std::wstring_view(text, std::size(text)), std::wstring_view(L"Tak\0Cancel\0\0\x0007", std::size(text)));
 	}
 }

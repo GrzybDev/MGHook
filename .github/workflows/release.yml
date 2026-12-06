@@ -22,7 +22,12 @@ jobs:
     permissions:
       contents: read
       security-events: write
+    strategy:
+      matrix:
+        platform: [x64, x86]
     uses: GrzybDev/actions/.github/workflows/cpp-checks.yml@v1
+    with:
+      platform: ${{ matrix.platform }}
 
   version:
     name: Bump Version
@@ -46,9 +51,19 @@ jobs:
     needs: version
     permissions:
       contents: write
+    strategy:
+      # One after the other, so that only the first creates the release both attach their library to.
+      max-parallel: 1
+      matrix:
+        include:
+          - platform: x64
+            library: MFReadWrite.dll
+          - platform: x86
+            library: dsound.dll
     uses: GrzybDev/actions/.github/workflows/cpp-dll.yml@v1
     secrets: inherit
     with:
       version: ${{ needs.version.outputs.version }}
       ref: ${{ needs.version.outputs.ref }}
-      library: MFReadWrite.dll
+      platform: ${{ matrix.platform }}
+      library: ${{ matrix.library }}

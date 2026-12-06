@@ -11,4 +11,9 @@ permissions:
 
 jobs:
   checks:
+    strategy:
+      matrix:
+        platform: [x64, x86]
     uses: GrzybDev/actions/.github/workflows/cpp-checks.yml@v1
+    with:
+      platform: ${{ matrix.platform }}

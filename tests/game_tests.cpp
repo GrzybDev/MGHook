@@ -6,8 +6,8 @@
 
 #include "font/font_replacement.hpp"
 #include "font/gzip.hpp"
+#include "game/games.hpp"
 #include "game/image.hpp"
-#include "text/regions.hpp"
 #include "text/translation.hpp"
 #include "util/files.hpp"
 
@@ -15,13 +15,27 @@ namespace mghook::test
 {
 	namespace
 	{
-		const StringRegion& region(const std::string_view name)
+		struct Sample
 		{
-			return *std::ranges::find(kStringRegions, name, &StringRegion::name);
-		}
+			std::string_view region;
+			std::string_view text;
+			bool reachedThroughPointers = true;
+		};
+
+		constexpr Sample kSteamSamples[] = {
+			{"difficulty", "VERY EASY"}, {"difficulty", "EXTREMO EUROPEO"}, {"save_labels", "CLEAR DATA"},
+			{"save_labels", "PARTIDA SUPERADA"}, {"menus", "DATA LOAD"}, {"menus", "PUNTO PARA CARGAR"},
+			{"messages", "No data present on storage device."},
+		};
+
+		constexpr Sample kGogSamples[] = {
+			{"save_dialog", "Load Game"}, {"save_dialog", "[Savegame: %d] -------------------------------"},
+			{"errors", "Creating device failed"}, {"dialog", "Cancel", false},
+		};
 	}
 
-	// Checks what the hook knows about METAL GEAR.exe against the real file, named by MGHOOK_GAME_EXE.
+	// Checks what the hook knows about a game against the real executable that MGHOOK_GAME_EXE names: METAL GEAR.exe of
+	// the Steam release for the 64-bit tests, MetalGear.exe of the GOG release for the 32-bit ones.
 	class GameTest : public testing::Test
 	{
 	protected:
@@ -34,6 +48,12 @@ namespace mghook::test
 			path_.resize(GetEnvironmentVariableW(L"MGHOOK_GAME_EXE", path_.data(), static_cast<DWORD>(path_.size())));
 			// The loader maps and relocates the image without running any of it or loading what it imports.
 			module_ = LoadLibraryExW(path_.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+			const std::wstring executable = std::filesystem::path(path_).filename().wstring();
+			const auto known = std::ranges::find_if(kGames, [&](const Game& game)
+			{
+				return _wcsicmp(game.executable.data(), executable.c_str()) == 0;
+			});
+			game_ = known != kGames.end() ? &*known : nullptr;
 		}
 
 		static void TearDownTestSuite()
@@ -45,49 +65,50 @@ namespace mghook::test
 		void SetUp() override
 		{
 			if (path_.empty())
-				GTEST_SKIP() << "Set MGHOOK_GAME_EXE to METAL GEAR.exe to check the hook against the game";
-			ASSERT_NE(module_, nullptr) << "MGHOOK_GAME_EXE names no executable that can be loaded";
+				GTEST_SKIP() << "Set MGHOOK_GAME_EXE to the game's executable to check the hook against the game";
+			ASSERT_NE(module_, nullptr) << "MGHOOK_GAME_EXE names no executable of this bitness that can be loaded";
+			ASSERT_NE(game_, nullptr) << "MGHOOK_GAME_EXE names no executable the hook knows";
 		}
 
 		inline static std::wstring path_;
 		inline static HMODULE module_ = nullptr;
+		inline static const Game* game_ = nullptr;
 	};
 
 	TEST_F(GameTest, IsTheBuildTheRegionsWereTakenFrom)
 	{
-		EXPECT_EQ(ModuleImage(module_).timestamp(), kSupportedBuild);
+		EXPECT_EQ(ModuleImage(module_).timestamp(), game_->build);
 	}
 
-	TEST_F(GameTest, RegionsHoldWholeStringsTheGameReachesThroughPointers)
+	TEST_F(GameTest, RegionsHoldWholeStringsTheGameReaches)
 	{
 		const ModuleImage image(module_);
-		const std::pair<std::string_view, std::string_view> samples[] = {
-			{"difficulty", "VERY EASY"}, {"difficulty", "EXTREMO EUROPEO"}, {"save_labels", "CLEAR DATA"},
-			{"save_labels", "PARTIDA SUPERADA"}, {"menus", "DATA LOAD"}, {"menus", "PUNTO PARA CARGAR"},
-			{"messages", "No data present on storage device."},
-		};
+		const std::span<const Sample> samples = game_ == &kGames.front() ? std::span<const Sample>(kSteamSamples) : kGogSamples;
 
 		std::vector<std::uintptr_t> targets;
 		for (std::uintptr_t* slot : image.relocatedPointers())
 			targets.push_back(*slot);
 
-		for (const auto& [name, text] : samples)
+		for (const Sample& sample : samples)
 		{
-			const StringRegion& known = region(name);
+			const StringRegion& known = *std::ranges::find(game_->regions, sample.region, &StringRegion::name);
 			const std::span<std::byte> bytes = image.at(known.rva, known.size);
-			EXPECT_EQ(image.at(known.rva - 1, 1)[0], std::byte{0}) << name;
-			EXPECT_EQ(bytes.back(), std::byte{0}) << name;
+			EXPECT_EQ(image.at(known.rva - 1, 1)[0], std::byte{0}) << sample.region;
+			EXPECT_EQ(bytes.back(), std::byte{0}) << sample.region;
 
-			const MappedRegion mappedRegion{.name = name, .bytes = bytes, .charMap = {}};
-			const TextPlan plan = planTranslation(std::span(&mappedRegion, 1), Catalog{{"", {{std::string(text), "X"}}}});
-			ASSERT_EQ(plan.patches.size(), 1u) << text;
-			EXPECT_NE(std::ranges::find(targets, reinterpret_cast<std::uintptr_t>(plan.patches[0].room.data())),
-			          targets.end()) << text;
+			const MappedRegion region{.name = known.name, .bytes = bytes, .encoding = known.encoding, .charMap = {}};
+			const TextPlan plan = planTranslation(std::span(&region, 1), Catalog{{"", {{std::string(sample.text), "X"}}}});
+			ASSERT_EQ(plan.patches.size(), 1u) << sample.text;
+			const bool reached = std::ranges::find(targets, reinterpret_cast<std::uintptr_t>(plan.patches[0].room.data())) !=
+			                     targets.end();
+			EXPECT_EQ(reached, sample.reachedThroughPointers) << sample.text;
 		}
 	}
 
 	TEST_F(GameTest, CarriesItsFontAsAGzippedTnofFont)
 	{
+		if (!game_->hasBuiltInFont)
+			GTEST_SKIP() << "This release has no built-in font";
 		const ModuleImage image(module_);
 		const std::optional<BuiltInFont> font = findBuiltInFont(image.section(".data"));
 
@@ -98,6 +119,8 @@ namespace mghook::test
 
 	TEST_F(GameTest, ExportsItsFontOnlyWhereThereIsNoFile)
 	{
+		if (!game_->hasBuiltInFont)
+			GTEST_SKIP() << "This release has no built-in font";
 		const ModuleImage image(module_);
 		const std::optional<BuiltInFont> builtIn = findBuiltInFont(image.section(".data"));
 		ASSERT_TRUE(builtIn);
@@ -122,6 +145,8 @@ namespace mghook::test
 
 	TEST_F(GameTest, ImportsUncompressGzipFromEngine)
 	{
+		if (!game_->hasBuiltInFont)
+			GTEST_SKIP() << "This release has no built-in font";
 		EXPECT_NE(ModuleImage(module_).importSlot("Engine.dll", kUncompressGzipImport), nullptr);
 	}
 }

@@ -10,13 +10,13 @@
 
 namespace mghook
 {
-	/// A 64-bit PE image the loader has mapped, read through its headers.
+	/// A PE image of this process's bitness that the loader has mapped, read through its headers.
 	class ModuleImage
 	{
 	public:
 		/// Reads the headers of a mapped image.
 		/// @param module The image's base address.
-		/// @throws std::runtime_error when the module is no 64-bit PE image.
+		/// @throws std::runtime_error when the module is no PE image of this process's bitness.
 		explicit ModuleImage(HMODULE module);
 
 		/// Returns the link time the image's header records, which tells builds apart.
@@ -33,7 +33,7 @@ namespace mghook
 		/// @throws std::out_of_range when the bytes are not all inside the image.
 		[[nodiscard]] std::span<std::byte> at(std::uint32_t rva, std::size_t size) const;
 
-		/// Lists the 64-bit slots the loader relocated, the absolute addresses the image keeps outside its code.
+		/// Lists the pointer-sized slots the loader relocated, the absolute addresses the image keeps.
 		[[nodiscard]] std::vector<std::uintptr_t*> relocatedPointers() const;
 
 		/// Finds the import address table entry the image calls a function through.
@@ -50,7 +50,7 @@ namespace mghook
 		}
 
 		std::byte* base_;
-		const IMAGE_NT_HEADERS64* headers_;
+		const IMAGE_NT_HEADERS* headers_;
 	};
 
 	/// Overwrites memory whatever its protection, restoring the protection afterwards.

@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "game/games.hpp"
 #include "text/catalog.hpp"
 #include "text/char_map.hpp"
 
@@ -17,6 +18,7 @@ namespace mghook
 	{
 		std::string_view name;
 		std::span<std::byte> bytes;
+		Encoding encoding = Encoding::Bytes;
 		CharMap charMap;
 	};
 
@@ -24,18 +26,20 @@ namespace mghook
 	struct TextPatch
 	{
 		std::string_view region;
-		/// The string with its terminator and the zero padding up to the next string, all of which a translation may fill.
+		/// The string with its terminator and, where the region pads its strings, the zeros up to the next one, all of
+		/// which a translation may fill.
 		std::span<std::byte> room;
-		/// The original and the translation, for the log.
+		/// The original and the translation in UTF-8, for the log.
 		std::string original;
 		std::string translation;
-		/// The translation with the region's character map applied.
+		/// The translation as the region stores it: through the region's character map, in its encoding.
 		std::string encoded;
+		std::size_t terminatorSize = 1;
 
 		/// Tells whether the translation and its terminator fit where the original is.
 		[[nodiscard]] bool fitsInPlace() const
 		{
-			return encoded.size() < room.size();
+			return encoded.size() + terminatorSize <= room.size();
 		}
 	};
 
@@ -67,7 +71,7 @@ namespace mghook
 	/// Matches every string of the regions against the catalog: a message of the region's context first, then one
 	/// without a context. Messages of other contexts are left out.
 	/// @param regions The regions to search.
-	/// @param catalog The translations, each original byte for byte as the game has it.
+	/// @param catalog The translations, each original written in UTF-8 as the game shows it.
 	[[nodiscard]] TextPlan planTranslation(std::span<const MappedRegion> regions, const Catalog& catalog);
 
 	/// Writes each translation over its original when it fits, otherwise into new memory that every pointer to the
