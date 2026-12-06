@@ -1,24 +1,34 @@
 #pragma once
 
 #include <cstddef>
-#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 
-#include "text/text_file.hpp"
+#include "text/catalog.hpp"
 
 namespace mghook
 {
+	/// The catalog context of the character map for every region; charmap/<region> holds one region's.
+	inline constexpr std::string_view kCharMapContext = "charmap";
+
+	/// Tells whether a catalog context holds a character map rather than translations.
+	/// @param context The context.
+	[[nodiscard]] constexpr bool isCharMapContext(const std::string_view context)
+	{
+		return context.starts_with(kCharMapContext) &&
+		       (context.size() == kCharMapContext.size() || context[kCharMapContext.size()] == '/');
+	}
+
 	/// Replaces characters a font lacks with codes it has.
 	class CharMap
 	{
 	public:
-		/// Builds a map from the entries of a character map file.
-		/// @param entries Entries whose key is one UTF-8 character and whose value is what replaces it.
-		/// @param problems Gets a note on each entry whose key is not one character.
-		static CharMap fromEntries(std::span<const TextEntry> entries, std::vector<std::string>& problems);
+		/// Builds a map from the messages of a character map context.
+		/// @param messages Messages whose original is one UTF-8 character and whose translation replaces it.
+		/// @param problems Gets a note on each message whose original is not one character.
+		static CharMap fromMessages(const Messages& messages, std::vector<std::string>& problems);
 
 		/// Returns a map holding this map's entries and those of the fallback this map does not override.
 		/// @param fallback The map to fall back on.

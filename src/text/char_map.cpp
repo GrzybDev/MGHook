@@ -27,15 +27,15 @@ namespace mghook
 		}
 	}
 
-	CharMap CharMap::fromEntries(const std::span<const TextEntry> entries, std::vector<std::string>& problems)
+	CharMap CharMap::fromMessages(const Messages& messages, std::vector<std::string>& problems)
 	{
 		CharMap map;
-		for (const TextEntry& entry : entries)
+		for (const auto& [original, replacement] : messages)
 		{
-			if (isOneCharacter(entry.key))
-				map.replacements_[entry.key] = entry.value;
+			if (isOneCharacter(original))
+				map.replacements_.emplace(original, replacement);
 			else
-				problems.push_back(std::format("line {}: skipped, the key must be one character", entry.line));
+				problems.push_back(std::format("\"{}\" is skipped, since it is not one character", original));
 		}
 
 		return map;

@@ -20,38 +20,60 @@ namespace mghook
 					return;
 
 				const auto next = std::find_if_not(terminator, bytes.end(), isZero);
-				visit(std::span(start, next), std::string_view(reinterpret_cast<const char*>(&*start),
-				                                               static_cast<std::size_t>(terminator - start)));
+				visit(std::span(start, next), std::string(reinterpret_cast<const char*>(&*start),
+				                                          static_cast<std::size_t>(terminator - start)));
 				start = next;
 			}
 		}
+
+		const Messages* messagesOf(const Catalog& catalog, const std::string_view context)
+		{
+			const auto messages = catalog.find(context);
+			return messages != catalog.end() ? &messages->second : nullptr;
+		}
 	}
 
-	TextPlan planTranslation(const std::span<const MappedRegion> regions, const std::span<const TextEntry> translations)
+	TextPlan planTranslation(const std::span<const MappedRegion> regions, const Catalog& catalog)
 	{
-		std::unordered_map<std::string_view, const TextEntry*> byOriginal;
-		for (const TextEntry& entry : translations)
-			byOriginal.emplace(entry.key, &entry);
-
 		TextPlan plan;
-		std::unordered_set<const TextEntry*> matched;
+		std::unordered_set<const std::string*> matched;
+		const Messages* common = messagesOf(catalog, "");
 		for (const MappedRegion& region : regions)
 		{
-			forEachString(region.bytes, [&](const std::span<std::byte> room, const std::string_view text)
+			const Messages* own = messagesOf(catalog, region.name);
+			forEachString(region.bytes, [&](const std::span<std::byte> room, std::string original)
 			{
-				if (const auto entry = byOriginal.find(text); entry != byOriginal.end())
+				const auto find = [&original](const Messages* messages) -> const std::string*
 				{
-					plan.patches.push_back({.region = region.name, .room = room, .original = std::string(text),
-					                        .translation = region.charMap.apply(entry->second->value)});
-					matched.insert(entry->second);
-				}
+					if (!messages)
+						return nullptr;
+
+					const auto message = messages->find(original);
+					return message != messages->end() ? &message->second : nullptr;
+				};
+
+				// A message without a context is matched wherever its original is, even where the region's own wins.
+				const std::string* ownTranslation = find(own);
+				const std::string* commonTranslation = find(common);
+				const std::string* translation = ownTranslation ? ownTranslation : commonTranslation;
+				if (!translation)
+					return;
+
+				matched.insert({ownTranslation, commonTranslation});
+				plan.patches.push_back({.region = region.name, .room = room, .original = std::move(original),
+				                        .translation = *translation,
+				                        .encoded = region.charMap.apply(*translation)});
 			});
 		}
 
-		for (const TextEntry& entry : translations)
+		for (const auto& [context, messages] : catalog)
 		{
-			if (!matched.contains(&entry))
-				plan.unmatched.push_back(entry);
+			const bool applies = context.empty() || std::ranges::find(regions, context, &MappedRegion::name) != regions.end();
+			for (const auto& [original, translation] : messages)
+			{
+				if (applies && !matched.contains(&translation))
+					plan.unmatched.push_back({.context = context, .original = original});
+			}
 		}
 
 		return plan;
@@ -67,14 +89,14 @@ namespace mghook
 			if (patch.fitsInPlace())
 			{
 				std::vector<std::byte> room(patch.room.size());
-				std::memcpy(room.data(), patch.translation.data(), patch.translation.size());
+				std::memcpy(room.data(), patch.encoded.data(), patch.encoded.size());
 				writeMemory(patch.room.data(), room);
 				++result.inPlace;
 				continue;
 			}
 
 			moving.push_back(&patch);
-			movedSize += patch.translation.size() + 1;
+			movedSize += patch.encoded.size() + 1;
 		}
 
 		if (moving.empty())
@@ -89,8 +111,9 @@ namespace mghook
 				target->second.push_back(pointer);
 		}
 
-		// The game reads these strings for as long as it runs, so they are never freed.
-		char* storage = new char[movedSize];
+		// The game reads these strings for as long as it runs, so they are never freed; zeroed, so each one ends in its
+		// terminator.
+		char* storage = new char[movedSize]();
 		for (const TextPatch* patch : moving)
 		{
 			const std::vector<std::uintptr_t*>& references = pointersTo[reinterpret_cast<std::uintptr_t>(patch->room.data())];
@@ -100,11 +123,11 @@ namespace mghook
 				continue;
 			}
 
-			std::memcpy(storage, patch->translation.c_str(), patch->translation.size() + 1);
+			std::memcpy(storage, patch->encoded.data(), patch->encoded.size());
 			for (std::uintptr_t* reference : references)
 				writeValue(reference, reinterpret_cast<std::uintptr_t>(storage));
 
-			storage += patch->translation.size() + 1;
+			storage += patch->encoded.size() + 1;
 			result.redirectedPointers += references.size();
 			++result.moved;
 		}

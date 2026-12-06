@@ -42,12 +42,12 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="catalog_tests.cpp" />
     <ClCompile Include="char_map_tests.cpp" />
     <ClCompile Include="font_tests.cpp" />
     <ClCompile Include="game_tests.cpp" />
     <ClCompile Include="image_tests.cpp" />
     <ClCompile Include="main.cpp" />
-    <ClCompile Include="text_file_tests.cpp" />
     <ClCompile Include="translation_tests.cpp" />
   </ItemGroup>
   <ItemGroup>

@@ -1,4 +1,5 @@
 #include <cstring>
+#include <string>
 
 #include <gtest/gtest.h>
 
@@ -15,6 +16,7 @@ namespace mghook::test
 		{
 			return reinterpret_cast<const char*>(bytes.data() + offset);
 		}
+
 	}
 
 	// A region in plain memory with a pointer table, the way the game reaches its strings.
@@ -34,24 +36,26 @@ namespace mghook::test
 			return reinterpret_cast<std::uintptr_t>(memory_.data() + offset);
 		}
 
-		TextResult translate(const std::string_view translations, const std::string_view charMap = {})
+		TextResult translate(Catalog catalog, const Messages& charMap = {})
 		{
 			std::vector<std::string> problems;
-			const MappedRegion region{.name = "menus", .bytes = memory_,
-			                          .charMap = CharMap::fromEntries(parseTextFile(charMap).entries, problems)};
-			plan_ = planTranslation(std::span(&region, 1), parseTextFile(translations).entries);
+			const MappedRegion region{.name = "menus", .bytes = memory_, .charMap = CharMap::fromMessages(charMap, problems)};
+			// Kept, since the plan names the catalog's messages it found nowhere.
+			catalog_ = std::move(catalog);
+			plan_ = planTranslation(std::span(&region, 1), catalog_);
 			return applyTranslation(plan_.patches, pointers_);
 		}
 
 		std::vector<std::byte> memory_;
 		std::vector<std::uintptr_t> table_;
 		std::vector<std::uintptr_t*> pointers_;
+		Catalog catalog_;
 		TextPlan plan_;
 	};
 
 	TEST_F(TranslationTest, WritesATranslationThatFitsOverEveryCopyOfItsOriginal)
 	{
-		const TextResult result = translate("OK=YES\nDATA LOAD=READ DATA");
+		const TextResult result = translate({{"", {{"OK", "YES"}, {"DATA LOAD", "READ DATA"}}}});
 
 		EXPECT_EQ(result.inPlace, 3u);
 		EXPECT_EQ(at(memory_, 0), "YES");
@@ -62,7 +66,7 @@ namespace mghook::test
 
 	TEST_F(TranslationTest, MovesALongerTranslationAndTurnsEveryPointerToIt)
 	{
-		const TextResult result = translate("SAVE=SAVE THE GAME");
+		const TextResult result = translate({{"", {{"SAVE", "SAVE THE GAME"}}}});
 
 		EXPECT_EQ(result.moved, 1u);
 		EXPECT_EQ(result.redirectedPointers, 2u);
@@ -73,25 +77,33 @@ namespace mghook::test
 
 	TEST_F(TranslationTest, EncodesTranslationsWithTheRegionsCharacterMap)
 	{
-		translate("SAVE=SAVE THE GAMÉ", "É=E");
+		translate({{"", {{"SAVE", "SAVE THE GAMÉ"}}}}, {{"É", "E"}});
 
 		EXPECT_EQ(reinterpret_cast<const char*>(table_[1]), std::string_view("SAVE THE GAME"));
 	}
 
+	TEST_F(TranslationTest, PrefersTheRegionsOwnMessagesAndLeavesOtherContextsOut)
+	{
+		translate({{"", {{"OK", "YES"}}}, {"menus", {{"OK", "FIN"}, {"MISSING", "X"}}}, {"other", {{"SAVE", "X"}}}});
+
+		EXPECT_EQ(at(memory_, 0), "FIN");
+		EXPECT_EQ(at(memory_, 4), "SAVE");
+		ASSERT_EQ(plan_.unmatched.size(), 1u);
+		EXPECT_EQ(plan_.unmatched[0].context, "menus");
+		EXPECT_EQ(plan_.unmatched[0].original, "MISSING");
+	}
+
 	TEST_F(TranslationTest, MatchesWholeStringsOnly)
 	{
-		const TextResult result = translate("AVE=X\nOK =X\nMISSING=X\nOK=YES");
+		const TextResult result = translate({{"", {{"AVE", "X"}, {"OK ", "X"}, {"MISSING", "X"}, {"OK", "YES"}}}});
 
-		ASSERT_EQ(plan_.unmatched.size(), 3u);
-		EXPECT_EQ(plan_.unmatched[0].key, "AVE");
-		EXPECT_EQ(plan_.unmatched[1].key, "OK ");
-		EXPECT_EQ(plan_.unmatched[2].key, "MISSING");
+		EXPECT_EQ(plan_.unmatched.size(), 3u);
 		EXPECT_EQ(result.inPlace, 2u);
 	}
 
 	TEST_F(TranslationTest, LeavesALongerTranslationNothingPointsAtUntranslated)
 	{
-		const TextResult result = translate("ORPHAN=A LONGER ORPHAN");
+		const TextResult result = translate({{"", {{"ORPHAN", "A LONGER ORPHAN"}}}});
 
 		EXPECT_EQ(result.moved, 0u);
 		ASSERT_EQ(result.stranded.size(), 1u);

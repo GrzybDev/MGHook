@@ -79,8 +79,7 @@ namespace mghook::test
 			EXPECT_EQ(bytes.back(), std::byte{0}) << name;
 
 			const MappedRegion mappedRegion{.name = name, .bytes = bytes, .charMap = {}};
-			const TextEntry entry{.key = std::string(text), .value = "X", .line = 1};
-			const TextPlan plan = planTranslation(std::span(&mappedRegion, 1), std::span(&entry, 1));
+			const TextPlan plan = planTranslation(std::span(&mappedRegion, 1), Catalog{{"", {{std::string(text), "X"}}}});
 			ASSERT_EQ(plan.patches.size(), 1u) << text;
 			EXPECT_NE(std::ranges::find(targets, reinterpret_cast<std::uintptr_t>(plan.patches[0].room.data())),
 			          targets.end()) << text;

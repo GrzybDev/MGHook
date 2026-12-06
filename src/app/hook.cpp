@@ -5,8 +5,10 @@
 #include "app/settings.hpp"
 #include "font/font_replacement.hpp"
 #include "game/image.hpp"
+#include "text/catalog.hpp"
 #include "text/regions.hpp"
 #include "text/translation.hpp"
+#include "util/files.hpp"
 #include "version.hpp"
 
 namespace mghook
@@ -24,35 +26,31 @@ namespace mghook
 			return std::filesystem::path(path).parent_path();
 		}
 
-		void logProblems(const std::filesystem::path& file, const std::vector<std::string>& problems)
+		CharMap loadCharMap(const Catalog& catalog, const std::string_view context)
 		{
-			for (const std::string& problem : problems)
-				log::warning("{}, {}", log::pathText(file.filename()), problem);
-		}
-
-		CharMap loadCharMap(const std::filesystem::path& file)
-		{
-			std::optional<TextFile> text = readTextFile(file);
-			if (!text)
+			const auto messages = catalog.find(context);
+			if (messages == catalog.end())
 				return {};
 
-			CharMap map = CharMap::fromEntries(text->entries, text->problems);
-			logProblems(file, text->problems);
-			log::info("Loaded {} character(s) from {}", map.size(), log::pathText(file.filename()));
+			std::vector<std::string> problems;
+			CharMap map = CharMap::fromMessages(messages->second, problems);
+			for (const std::string& problem : problems)
+				log::warning("Character map {}: {}", context, problem);
+
+			log::info("Loaded {} character(s) from the character map {}", map.size(), context);
 			return map;
 		}
 
 		void translateStrings(const ModuleImage& image, const std::filesystem::path& folder)
 		{
-			const std::filesystem::path file = folder / L"translations.txt";
-			const std::optional<TextFile> translations = readTextFile(file);
-			if (!translations)
+			const std::filesystem::path file = folder / L"MGHook.mo";
+			const std::optional<std::string> content = readFile(file);
+			if (!content)
 			{
 				log::info("No {}, so the strings stay as they are", log::pathText(file));
 				return;
 			}
 
-			logProblems(file, translations->problems);
 			if (image.timestamp() != kSupportedBuild)
 			{
 				log::error("This METAL GEAR.exe (built {:#x}) is not the one the string regions are known for ({:#x}), "
@@ -60,21 +58,33 @@ namespace mghook
 				return;
 			}
 
-			const CharMap common = loadCharMap(folder / L"charmap.txt");
+			const Catalog catalog = parseCatalog(*content);
+			for (const std::string& context : catalog | std::views::keys)
+			{
+				if (!context.empty() && !isCharMapContext(context) &&
+				    std::ranges::find(kStringRegions, context, &StringRegion::name) == kStringRegions.end())
+					log::warning("The context \"{}\" names no string region, so its messages are left out", context);
+			}
+
+			const CharMap common = loadCharMap(catalog, kCharMapContext);
 			std::vector<MappedRegion> regions;
 			for (const StringRegion& region : kStringRegions)
 			{
-				const CharMap own = loadCharMap(folder / std::format("charmap_{}.txt", region.name));
+				const CharMap own = loadCharMap(catalog, std::format("{}/{}", kCharMapContext, region.name));
 				regions.push_back({.name = region.name, .bytes = image.at(region.rva, region.size), .charMap = own.over(common)});
 			}
 
-			const TextPlan plan = planTranslation(regions, translations->entries);
-			for (const TextEntry& entry : plan.unmatched)
-				log::warning("{}, line {}: no string in the regions reads \"{}\"", log::pathText(file.filename()),
-				             entry.line, entry.key);
+			const TextPlan plan = planTranslation(regions, catalog);
+			for (const UnmatchedMessage& message : plan.unmatched)
+			{
+				log::warning("No string {} reads \"{}\"", message.context.empty() ? "of the regions" :
+				             std::format("of the region {}", message.context), message.original);
+			}
 			for (const TextPatch& patch : plan.patches)
+			{
 				log::info("{}: \"{}\" becomes \"{}\"{}", patch.region, patch.original, patch.translation,
 				          patch.fitsInPlace() ? "" : ", which is longer than the original");
+			}
 
 			const TextResult result = applyTranslation(plan.patches, image.relocatedPointers());
 			for (const std::string& original : result.stranded)

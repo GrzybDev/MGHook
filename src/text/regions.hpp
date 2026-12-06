@@ -9,7 +9,7 @@ namespace mghook
 	/// A block of NUL-terminated strings in the executable that the game shows as they are.
 	struct StringRegion
 	{
-		/// Names the region in the log and in its character map file, charmap_<name>.txt.
+		/// Names the region in the log and is the context of its messages and character map in MGHook.mo.
 		std::string_view name;
 		std::uint32_t rva;
 		std::uint32_t size;

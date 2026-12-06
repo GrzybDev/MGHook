@@ -7,8 +7,8 @@
 #include <string_view>
 #include <vector>
 
+#include "text/catalog.hpp"
 #include "text/char_map.hpp"
-#include "text/text_file.hpp"
 
 namespace mghook
 {
@@ -26,22 +26,32 @@ namespace mghook
 		std::string_view region;
 		/// The string with its terminator and the zero padding up to the next string, all of which a translation may fill.
 		std::span<std::byte> room;
+		/// The original and the translation, for the log.
 		std::string original;
-		/// The translation with the region's character map applied.
 		std::string translation;
+		/// The translation with the region's character map applied.
+		std::string encoded;
 
 		/// Tells whether the translation and its terminator fit where the original is.
 		[[nodiscard]] bool fitsInPlace() const
 		{
-			return translation.size() < room.size();
+			return encoded.size() < room.size();
 		}
 	};
 
-	/// The strings translations replace, and the translations whose original no region holds.
+	/// A message of the catalog whose original no region it applies to holds.
+	struct UnmatchedMessage
+	{
+		/// The message's context: a region's name, or empty for a message of every region.
+		std::string_view context;
+		std::string_view original;
+	};
+
+	/// The strings translations replace, and the messages whose original is nowhere.
 	struct TextPlan
 	{
 		std::vector<TextPatch> patches;
-		std::vector<TextEntry> unmatched;
+		std::vector<UnmatchedMessage> unmatched;
 	};
 
 	/// What writing the patches did.
@@ -54,10 +64,11 @@ namespace mghook
 		std::vector<std::string> stranded;
 	};
 
-	/// Matches every string of the regions against the originals of the translations.
+	/// Matches every string of the regions against the catalog: a message of the region's context first, then one
+	/// without a context. Messages of other contexts are left out.
 	/// @param regions The regions to search.
-	/// @param translations Entries mapping an original string, byte for byte, to its translation.
-	[[nodiscard]] TextPlan planTranslation(std::span<const MappedRegion> regions, std::span<const TextEntry> translations);
+	/// @param catalog The translations, each original byte for byte as the game has it.
+	[[nodiscard]] TextPlan planTranslation(std::span<const MappedRegion> regions, const Catalog& catalog);
 
 	/// Writes each translation over its original when it fits, otherwise into new memory that every pointer to the
 	/// original is turned to; the original then stays for anything the pointers do not cover.
